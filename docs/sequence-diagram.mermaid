@@ -1,0 +1,74 @@
+%% SectorPulse 时序图 - 数据拉取 → 信号计算 → 推送完整链路
+
+sequenceDiagram
+    participant Scheduler as APScheduler
+    participant Fetcher as DataFetcherService
+    participant NeoData as NeoData API
+    participant DB as PostgreSQL
+    participant Engine as SignalEngine
+    participant Policy as PolicyAnalyzer
+    participant DeepSeek as DeepSeek API
+    participant Monitor as PositionMonitor
+    participant Push as PushService
+    participant WeChat as 企业微信
+
+    Note over Scheduler: === 行情数据（每30秒） ===
+    Scheduler->>Fetcher: trigger_realtime_fetch()
+    Fetcher->>NeoData: get_sector_quotes()
+    NeoData-->>Fetcher: sector_realtime_data
+    Fetcher->>DB: upsert_sector_realtime()
+    Fetcher->>Engine: notify_data_updated("realtime")
+
+    Note over Scheduler: === 资金数据（每5分钟） ===
+    Scheduler->>Fetcher: trigger_fund_flow_fetch()
+    Fetcher->>NeoData: get_fund_flow(all_sectors)
+    NeoData-->>Fetcher: fund_flow_data
+    Fetcher->>DB: insert_fund_flow()
+    Fetcher->>Engine: notify_data_updated("fund_flow")
+
+    Note over Scheduler: === 政策数据（每30分钟） ===
+    Scheduler->>Fetcher: trigger_policy_fetch()
+    Fetcher->>NeoData: get_latest_news()
+    NeoData-->>Fetcher: news_list
+    Fetcher->>Policy: analyze_new_policies(news_list)
+    Policy->>DeepSeek: chat_completion(policy_prompt)
+    DeepSeek-->>Policy: {sectors, impact, validity}
+    Policy->>DB: save_policy_and_mapping()
+    Policy-->>Push: new_policy_event(policy, sectors)
+    Push->>WeChat: send_markdown(policy_alert)
+
+    Note over Engine: === 信号计算（资金更新后触发） ===
+    Engine->>DB: get_latest_fund_flow(sector)
+    Engine->>Engine: calculate_fund_score()
+    Engine->>DB: get_sector_daily(sector, 20d)
+    Engine->>Engine: calculate_tech_score()
+    Engine->>DB: get_policy_mappings(sector)
+    Engine->>Engine: calculate_policy_score()
+    Engine->>Engine: composite = policy*0.3 + fund*0.4 + tech*0.3
+    Engine->>Engine: detect_resonance()
+    Engine->>DB: save_signal()
+
+    alt 三层共振触发
+        Engine-->>Push: resonance_signal_event(signal)
+        Push->>WeChat: send_markdown(resonance_alert)
+    end
+
+    Note over Monitor: === 持仓监控（每5分钟） ===
+    Scheduler->>Monitor: run_all_checks()
+    Monitor->>DB: get_active_positions()
+    loop 每个持仓
+        Monitor->>Monitor: check_take_profit(position)
+        Monitor->>Monitor: check_stop_loss(position)
+        Monitor->>Monitor: check_signal_reversal(position)
+        Monitor->>Monitor: check_time_stop(position)
+    end
+    alt 触发出场信号
+        Monitor->>DB: save_exit_signal()
+        Monitor-->>Push: exit_signal_event(signal)
+        Push->>WeChat: send_markdown(exit_alert)
+    end
+
+    Note over Scheduler: === 每日汇总（收盘后17:00） ===
+    Scheduler->>Engine: get_rotation_ranking()
+    Engine-->>Push: daily_top_signals
+    Push->>WeChat: send_markdown(daily_summary)

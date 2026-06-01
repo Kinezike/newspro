@@ -1,0 +1,222 @@
+%% SectorPulse 类图 - 数据模型 + 服务层
+
+classDiagram
+    %% === 数据模型层 ===
+    class Sector {
+        +int id
+        +str sector_code
+        +str sector_name
+        +str sector_type
+        +float latest_price
+        +float change_pct
+        +float volume
+        +float turnover
+        +datetime updated_at
+        +datetime created_at
+    }
+
+    class SectorDaily {
+        +int id
+        +int sector_id
+        +date trade_date
+        +float open_price
+        +float close_price
+        +float high_price
+        +float low_price
+        +float volume
+        +float turnover
+        +float change_pct
+        +float ma5
+        +float ma10
+        +float ma20
+        +float macd
+        +float macd_signal
+        +float macd_hist
+    }
+
+    class FundFlow {
+        +int id
+        +int sector_id
+        +date trade_date
+        +float net_inflow
+        +float main_inflow
+        +float north_inflow
+        +float margin_balance
+        +float etf_share_change
+        +int consecutive_inflow_days
+    }
+
+    class Policy {
+        +int id
+        +str title
+        +str source
+        +str content_summary
+        +datetime publish_time
+        +int impact_level
+        +str validity_period
+        +str raw_content
+        +datetime analyzed_at
+    }
+
+    class PolicySectorMapping {
+        +int id
+        +int policy_id
+        +int sector_id
+        +int benefit_score
+        +str reasoning
+    }
+
+    class Signal {
+        +int id
+        +int sector_id
+        +date trade_date
+        +float policy_score
+        +float fund_score
+        +float tech_score
+        +float composite_score
+        +str signal_type
+        +bool is_resonance
+        +datetime calculated_at
+    }
+
+    class Position {
+        +int id
+        +str etf_code
+        +str etf_name
+        +int sector_id
+        +float entry_price
+        +date entry_date
+        +float highest_price
+        +float current_price
+        +str status
+        +str exit_reason
+        +date exit_date
+    }
+
+    class ExitSignal {
+        +int id
+        +int position_id
+        +str signal_type
+        +str description
+        +float trigger_value
+        +bool is_triggered
+        +datetime triggered_at
+    }
+
+    class AppConfig {
+        +int id
+        +str config_key
+        +str config_value
+        +str config_type
+        +str description
+        +datetime updated_at
+    }
+
+    %% 数据模型关系
+    Sector "1" --> "*" SectorDaily : has_daily_data
+    Sector "1" --> "*" FundFlow : has_fund_flow
+    Sector "1" --> "*" Signal : has_signals
+    Sector "1" --> "*" Position : tracked_by
+    Policy "1" --> "*" PolicySectorMapping : maps_to
+    Sector "1" --> "*" PolicySectorMapping : mapped_from
+    Position "1" --> "*" ExitSignal : has_exit_signals
+
+    %% === 服务层 ===
+    class DataFetcherService {
+        -httpx.AsyncClient client
+        -NeoDataClient neodata
+        -CacheService cache
+        +fetch_sector_realtime() List~SectorQuote~
+        +fetch_fund_flow(sector_code) FundFlowData
+        +fetch_etf_data(etf_code) EtfData
+        +fetch_north_flow() NorthFlowData
+        +backfill_history(years: int) None
+    }
+
+    class SignalEngine {
+        -float policy_weight
+        -float fund_weight
+        -float tech_weight
+        -SectorRepo sector_repo
+        -SignalRepo signal_repo
+        +calculate_policy_score(sector_id) float
+        +calculate_fund_score(sector_id) float
+        +calculate_tech_score(sector_id) float
+        +calculate_composite(sector_id) Signal
+        +detect_resonance(sector_id) bool
+        +get_rotation_ranking() List~Signal~
+    }
+
+    class PolicyAnalyzer {
+        -DeepSeekClient llm
+        -PolicyRepo policy_repo
+        +analyze_policy(raw_text) PolicyAnalysis
+        +extract_benefited_sectors(policy) List~SectorMapping~
+        +score_impact(policy, sector) int
+        +batch_analyze(policies) List~PolicyAnalysis~
+    }
+
+    class PositionMonitor {
+        -PositionRepo position_repo
+        -SignalEngine signal_engine
+        +check_take_profit(position) ExitSignal?
+        +check_stop_loss(position) ExitSignal?
+        +check_signal_reversal(position) ExitSignal?
+        +check_time_stop(position) ExitSignal?
+        +run_all_checks() List~ExitSignal~
+    }
+
+    class PushService {
+        -WeChatClient wechat
+        -AppConfig config
+        +push_new_policy(policy, sectors) None
+        +push_resonance_signal(signal) None
+        +push_exit_signal(exit_signal) None
+        +push_daily_summary() None
+    }
+
+    class CacheService {
+        -dict memory_cache
+        -int ttl_seconds
+        +get(key) Any?
+        +set(key, value, ttl) None
+        +invalidate(pattern) None
+    }
+
+    class NeoDataClient {
+        -str base_url
+        -str api_key
+        -httpx.AsyncClient client
+        +get_sector_list() List~dict~
+        +get_sector_quote(code) dict
+        +get_fund_flow(code, days) List~dict~
+        +get_etf_info(code) dict
+        +get_north_flow(date) dict
+        +get_news(keywords) List~dict~
+    }
+
+    class DeepSeekClient {
+        -str api_key
+        -str model
+        -httpx.AsyncClient client
+        +chat_completion(messages, schema) dict
+        +analyze_policy_text(text) PolicyResult
+    }
+
+    class WeChatClient {
+        -str corp_id
+        -str agent_id
+        -str secret
+        -str access_token
+        +send_text(user, content) bool
+        +send_markdown(user, content) bool
+        +refresh_token() None
+    }
+
+    %% 服务层关系
+    DataFetcherService --> NeoDataClient
+    DataFetcherService --> CacheService
+    SignalEngine --> CacheService
+    PolicyAnalyzer --> DeepSeekClient
+    PushService --> WeChatClient
+    PositionMonitor --> SignalEngine
